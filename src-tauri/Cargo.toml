@@ -5,7 +5,7 @@ description = "A Password-Growing Farm"
 authors = ["No Name Lab"]
 license = ""
 repository = ""
-edition = "2026"
+edition = "2024"
 rust-version = "1.90"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
