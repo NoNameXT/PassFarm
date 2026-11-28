@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>F A R M</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="./favicon.ico" sizes="any">
+
+</head>
+<body>
+
+  <a href="#" class="app-title" id="appTitle">Password FARM</a>
+
+  <div class="fields-container">
+
+    <div class="field-block">
+      <label for="lineInput">MAIN LINE <span class="char-counter" id="lineCounter"></span></label>
+      <textarea id="lineInput" rows="1"></textarea>
+    </div>
+
+    <div class="clear-icon-row">
+      <span class="clear-icon" id="clearBtn" title="Очистить оба поля"></span>
+    </div>
+
+    <div class="field-block">
+      <label for="distortionInput">DISTORTION <span class="char-counter" id="distortionCounter"></span></label>
+      <textarea id="distortionInput" rows="1"></textarea>
+    </div>
+
+  </div>
+
+  <button id="generateBtn">START</button>
+
+  <div class="result-header" id="resultHeader">
+    <div class="result-left">
+      <span class="result-label" id="resultLabel">RESULT</span>
+      <span class="progress-percent" id="progressPercent"></span>
+    </div>
+
+    <div class="result-tabs" id="resultTabs" role="tablist" hidden>
+      <button type="button" class="result-tab" role="tab" data-key="RX">ASCII86 <span class="char-counter"></span></button>
+      <button type="button" class="result-tab" role="tab" data-key="R8">Z85(ZeroMQ) <span class="char-counter"></span></button>
+      <button type="button" class="result-tab" role="tab" data-key="R6">BASE62(NoSym) <span class="char-counter"></span></button>
+      <button type="button" class="result-tab" role="tab" data-key="RH">HEX <span class="char-counter"></span></button>
+    </div>
+
+    <span class="copy-icon" id="copyBtn" title="Скопировать результат"></span>
+  </div>
+
+  <div class="result-container">
+    <p id="resultOutput"></p>
+  </div>
+
+  <script>
+    
+    const THEMES = ['D1', 'D2', 'D3', 'D4'];
+    let themeIndex = 0;
+
+    function setTheme(themeName) {
+      document.documentElement.setAttribute('data-theme', themeName);
+    }
+
+    document.getElementById('appTitle').addEventListener('click', function (e) {
+      e.preventDefault();
+      themeIndex = (themeIndex + 1) % THEMES.length;
+      setTheme(THEMES[themeIndex]);
+    });
+
+    function autoGrow(textarea) {
+      textarea.style.height = 'auto';
+      textarea.style.height = textarea.scrollHeight + 'px';
+    }
+
+    const lineInputEl = document.getElementById('lineInput');
+    const distortionInputEl = document.getElementById('distortionInput');
+    const resultOutputEl = document.getElementById('resultOutput');
+    const generateBtnEl = document.getElementById('generateBtn');
+    const copyBtnEl = document.getElementById('copyBtn');
+
+    const lineCounterEl = document.getElementById('lineCounter');
+    const distortionCounterEl = document.getElementById('distortionCounter');
+    const resultTabsEl = document.getElementById('resultTabs');
+    const tabButtons = Array.from(resultTabsEl.querySelectorAll('.result-tab'));
+    const resultHeaderEl = document.getElementById('resultHeader');
+    const resultLabelEl = document.getElementById('resultLabel');
+
+    const progressPercentEl = document.getElementById('progressPercent');
+
+    let resultIsFinal = false;
+    let pendingResultClear = false;
+    
+    let resultsData = null;
+    let activeKey = null;
+    let resultVisible = false;
+    
+    let compactMode = false;
+
+    function updateCounter(inputEl, counterEl) {
+      const cleanLength = inputEl.value.replace(/\s/g, '').length;
+      counterEl.textContent = cleanLength > 0 ? cleanLength : '';
+    }
+
+ 
+    function resetResults() {
+      resultsData = null;
+      activeKey = null;
+      resultVisible = false;
+      resultTabsEl.hidden = true;
+      tabButtons.forEach(btn => {
+        btn.classList.remove('active');
+        btn.setAttribute('aria-selected', 'false');
+        btn.querySelector('.char-counter').textContent = '';
+      });
+      compactMode = false;
+      applyCompact();
+      setLabelInteractive(false);
+    }
+
+    function applyCompact() {
+      resultHeaderEl.classList.toggle('compact', compactMode);
+    }
+
+
+    function setLabelInteractive(on) {
+      resultLabelEl.classList.toggle('is-link', on);
+      if (on) {
+        resultLabelEl.setAttribute('role', 'button');
+        resultLabelEl.setAttribute('tabindex', '0');
+      } else {
+        resultLabelEl.removeAttribute('role');
+        resultLabelEl.removeAttribute('tabindex');
+      }
+    }
+
+    function toggleCompactMode() {
+      if (resultsData === null) return;
+      compactMode = !compactMode;
+      applyCompact();
+    }
+
+
+    function nextTabKey(key) {
+      const keys = tabButtons.map(btn => btn.dataset.key);
+      return keys[(keys.indexOf(key) + 1) % keys.length];
+    }
+
+    function showTab(key) {
+      if (resultsData === null) return;
+      activeKey = key;
+      resultVisible = true;
+      resultOutputEl.innerHTML = colorizeResult(resultsData[key]);
+      tabButtons.forEach(btn => {
+        const isActive = btn.dataset.key === key;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      });
+    }
+
+    function wipeFinalResult() {
+      resultIsFinal = false;
+      pendingResultClear = false;
+      resultOutputEl.innerHTML = '';
+      resetResults();
+    }
+
+    function checkPendingClearOnInput() {
+      if (pendingResultClear) {
+        wipeFinalResult();
+      }
+    }
+
+    lineInputEl.addEventListener('input', () => {
+      checkPendingClearOnInput();
+      updateCounter(lineInputEl, lineCounterEl);
+    });
+    distortionInputEl.addEventListener('input', () => {
+      checkPendingClearOnInput();
+      updateCounter(distortionInputEl, distortionCounterEl);
+    });
+
+    [lineInputEl, distortionInputEl].forEach(el => {
+      el.addEventListener('input', () => autoGrow(el));
+    });
+
+    lineInputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        distortionInputEl.focus();
+      }
+    });
+
+    distortionInputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        generateBtnEl.click();
+      }
+    });
+
+    let warningTimer = null;
+
+    function showWarning(html) {
+      resultIsFinal = false;
+      pendingResultClear = false;
+      resultOutputEl.innerHTML = html;
+      resetResults();
+      clearWarningTimer();
+      warningTimer = setTimeout(() => {
+        resultOutputEl.innerHTML = '';
+        warningTimer = null;
+      }, 10000);
+    }
+
+    function clearWarningTimer() {
+      if (warningTimer !== null) {
+        clearTimeout(warningTimer);
+        warningTimer = null;
+      }
+    }
+
+    function clearResultOutput() {
+      resultIsFinal = false;
+      pendingResultClear = false;
+      resultOutputEl.innerHTML = '';
+      resetResults();
+      clearWarningTimer();
+    }
+
+    document.getElementById('clearBtn').addEventListener('click', function () {
+      lineInputEl.value = '';
+      distortionInputEl.value = '';
+      autoGrow(lineInputEl);
+      autoGrow(distortionInputEl);
+      updateCounter(lineInputEl, lineCounterEl);
+      updateCounter(distortionInputEl, distortionCounterEl);
+
+      if (resultIsFinal) {
+        pendingResultClear = true;
+      } else {
+        resultOutputEl.innerHTML = '';
+        clearWarningTimer();
+      }
+    });
+
+    copyBtnEl.addEventListener('click', function () {
+      if (resultsData !== null) {
+
+        if (resultVisible) {
+          navigator.clipboard.writeText(resultsData[activeKey]);
+          resultOutputEl.innerHTML = '';
+          resultVisible = false;
+        }
+      }
+    });
+
+    resultTabsEl.addEventListener('click', function (e) {
+      const btn = e.target.closest('.result-tab');
+      if (!btn) return;
+
+      if (compactMode) {
+
+        if (!resultVisible) {
+          showTab(activeKey);
+        } else {
+          showTab(nextTabKey(activeKey));
+        }
+      } else {
+        showTab(btn.dataset.key);
+      }
+    });
+
+    resultLabelEl.addEventListener('click', toggleCompactMode);
+
+    resultLabelEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleCompactMode();
+      }
+    });
+
+    const ML_MAX = 777;
+    const DS_MAX = 777;
+
+
+    function colorizeResult(str) {
+      let html = "";
+      for (let i = 0; i < str.length; i++) {
+        const ch = str[i];
+        let cls;
+
+        if (ch >= 'A' && ch <= 'Z') {
+          cls = 'res-upper';
+        } else if (ch >= 'a' && ch <= 'z') {
+          cls = 'res-lower';
+        } else if (ch >= '0' && ch <= '9') {
+          cls = 'res-digit';
+        } else {
+          cls = 'res-special'; 
+        }
+
+        const safeCh = ch
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+
+        html += `<span class="${cls}">${safeCh}</span>`;
+      }
+      return html;
+    }
+
+    generateBtnEl.addEventListener('click', function() {
+      generateBtnEl.blur();
+
+      generateBtnEl.classList.add('is-pressed');
+      setTimeout(() => {
+        generateBtnEl.classList.remove('is-pressed');
+      }, 100);
+
+      clearResultOutput();
+
+      let rawML = lineInputEl.value;
+      let rawDS = distortionInputEl.value;
+
+      let DSstring = rawDS.replace(/\s/g, '');
+
+      let introResult = intro(rawML);
+
+      let mlBlock = "";
+      let dsBlock = "";
+
+      if (introResult.cleanML.length < 12 || introResult.cleanML.length > ML_MAX) {
+        if (introResult.cleanML.length < 12) {
+          mlBlock = "<span class='warn-en'>MAIN LINE must contain at least 12 characters.</span><br><br><span class='warn-ru' lang='ru'>MAIN LINE должна содержать минимум 12 символов.</span>";
+        } else {
+          mlBlock = "<span class='warn-en'>Maximum length is " + ML_MAX + " characters for MAIN LINE.</span><br><br><span class='warn-ru' lang='ru'>Максимальная длина для MAIN LINE — " + ML_MAX + " символов.</span>";
+        }
+      }
+
+      if (DSstring.length < 4 || DSstring.length > DS_MAX) {
+        if (DSstring.length < 4) {
+          dsBlock = "<span class='warn-en'>DISTORTION must contain at least 4 characters.</span><br><br><span class='warn-ru' lang='ru'>DISTORTION должна содержать минимум 4 символа.</span>";
+        } else {
+          dsBlock = "<span class='warn-en'>Maximum length is " + DS_MAX + " characters for DISTORTION.</span><br><br><span class='warn-ru' lang='ru'>Максимальная длина для DISTORTION — " + DS_MAX + " символов.</span>";
+        }
+      }
+
+      let errorMsg = "";
+      if (mlBlock !== "" && dsBlock !== "") {
+        errorMsg = mlBlock + "<br><br><br><br>" + dsBlock;
+      } else {
+        errorMsg = mlBlock + dsBlock;
+      }
+
+      if (errorMsg !== "") {
+        showWarning(errorMsg);
+        return;
+      }
+
+      let ML = introResult.ML;
+
+      let ftab = {};
+      ftab.MLrest = introResult.MLrest;
+      ftab.DS = stringToUtf8Bytes(DSstring);
+
+      generateBtnEl.disabled = true;
+      progressPercentEl.textContent = '0%';
+
+      const worker = new Worker('worker.js');
+
+      worker.onmessage = function (e) {
+        const msg = e.data;
+
+        if (msg.type === 'progress') {
+          progressPercentEl.textContent = msg.percent + '%';
+
+        } else if (msg.type === 'done') {
+          progressPercentEl.textContent = '100%';
+
+          setTimeout(() => {
+            progressPercentEl.textContent = '';
+
+            resultIsFinal = true;
+            resultsData = msg.result;
+            tabButtons.forEach(btn => {
+              btn.querySelector('.char-counter').textContent = resultsData.len[btn.dataset.key];
+            });
+            resultTabsEl.hidden = false;
+            compactMode = true;
+            applyCompact();
+            setLabelInteractive(true);
+            showTab('RX');
+
+            generateBtnEl.disabled = false;
+          }, 400);
+
+          worker.terminate();
+
+        } else if (msg.type === 'error') {
+          progressPercentEl.textContent = '';
+          showWarning("<span class='warn-en'>Internal error: " + msg.message + "</span>");
+          generateBtnEl.disabled = false;
+          worker.terminate();
+        }
+      };
+
+      worker.postMessage({ ML: ML, ftab: ftab });
+    });
+
+  </script>
+
+
+  <script src="rules/convert.js"></script>
+  <script src="rules/intro.js"></script>
+  
+</body>
+</html>
